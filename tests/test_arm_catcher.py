@@ -459,6 +459,28 @@ class TestMain:
         code, out = run_main(FakeGateway(instances=[instance()]), tmp_path, monkeypatch)
         assert code == 0 and "result=exists" in out and "done=true" in out
 
+    def test_created_exports_instance_for_notification(self, tmp_path, monkeypatch):
+        code, out = run_main(FakeGateway(), tmp_path, monkeypatch)
+        assert code == 0
+        assert "instance_id=ocid1.instance.oc1.sa-saopaulo-1.new1" in out
+        assert "instance_state=RUNNING" in out
+
+    def test_existing_exports_instance_for_notification(self, tmp_path, monkeypatch):
+        _, out = run_main(FakeGateway(instances=[instance()]), tmp_path, monkeypatch)
+        assert "instance_id=ocid1.instance.oc1.sa-saopaulo-1.aaaaaaaavm" in out
+        assert "instance_state=RUNNING" in out
+
+    def test_no_capacity_exports_no_instance(self, tmp_path, monkeypatch):
+        _, out = run_main(FakeGateway(launch_result=capacity_error()), tmp_path, monkeypatch)
+        assert "instance_id=\n" in out and "instance_state=\n" in out
+
+    def test_unsafe_output_value_is_dropped(self, tmp_path, monkeypatch):
+        out = tmp_path / "o.txt"
+        monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+        ac.write_outputs(Result.CREATED, {"instance_id": "x\ninjected=1", "instance_state": "RUNNING"})
+        text = out.read_text()
+        assert "injected" not in text and "instance_state=RUNNING" in text
+
     def test_provisioning_keeps_schedule(self, tmp_path, monkeypatch):
         code, out = run_main(FakeGateway(instances=[instance(state="PROVISIONING")]), tmp_path, monkeypatch)
         assert code == 0 and "result=provisioning" in out and "done=false" in out

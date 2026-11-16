@@ -62,8 +62,9 @@ GitHub Actions (cron a cada 30 min, ou manual)
 │        6. LaunchInstance (1 chamada, sem retry automático, com opc-retry-token)
 │        7. aguarda até 8 min pelo estado RUNNING
 │
-└─ job "disable-schedule"  (permissions: actions: write; só roda se a VM existe/foi criada)
-     └─ gh workflow disable oracle-arm-catcher.yml
+└─ job "disable-schedule"  (permissions: actions: write, issues: write; só roda se a VM existe/foi criada)
+     ├─ gh workflow disable oracle-arm-catcher.yml
+     └─ gh issue create  (menciona e atribui ao dono do repo → e-mail do GitHub)
 ```
 
 ### Por que não usar o binário `oci-arm-catcher` diretamente?
@@ -357,8 +358,8 @@ Cada execução escreve `Resultado: <valor>` no log e expõe `result` / `done` c
 
 | `result` | Status no GitHub | Significado | O que acontece |
 |---|---|---|---|
-| `created` | ✅ | Oracle aceitou e a VM chegou a **RUNNING**. O log mostra o OCID | Agendamento **desabilitado** |
-| `exists` | ✅ | A VM alvo já existe (RUNNING, STOPPED etc.) | Agendamento **desabilitado**. Nada é criado |
+| `created` | ✅ | Oracle aceitou e a VM chegou a **RUNNING**. O log mostra o OCID | Agendamento **desabilitado** e **issue de aviso** aberta (e-mail) |
+| `exists` | ✅ | A VM alvo já existe (RUNNING, STOPPED etc.) | Agendamento **desabilitado** e **issue de aviso** aberta. Nada é criado |
 | `provisioning` | ✅ | A VM existe, mas ainda está PROVISIONING/STARTING (ou não chegou a RUNNING em 8 min) | Nada é criado. A próxima execução confirma |
 | `no_capacity` | ✅ | `Out of host capacity`, o caso normal | Tenta de novo no próximo cron |
 | `rate_limited` | ✅ (aviso) | HTTP 429 da OCI | Espera o próximo cron (backoff natural de 30 min) |
@@ -392,7 +393,14 @@ exponencial e jitter (no máximo 4 tentativas e 60 s), como a Oracle recomenda p
 ## 11. Desativar a automação
 
 **Automático:** com `result=created` ou `exists`, o job `disable-schedule` (única parte do
-workflow com `actions: write`) roda `gh workflow disable`.
+workflow com `actions: write` e `issues: write`) roda `gh workflow disable` e abre uma issue
+"✅ VM Oracle ARM pronta" com o OCID, o estado e o link da execução.
+
+**Aviso por e-mail:** a issue menciona o dono do repositório e é atribuída a ele, e o GitHub
+manda e-mail nos dois casos. Confira em **GitHub → Settings → Notifications** se o e-mail está
+ligado para *Participating, @mentions and custom*; vem ligado por padrão. Falhas fatais
+(`auth_error`, `quota_exceeded` etc.) já geram o e-mail padrão do GitHub de "workflow failed".
+Execuções `no_capacity` terminam em verde e não geram e-mail.
 
 **Manual (interface):** **Actions → Oracle ARM Catcher → menu "…" → Disable workflow**.
 

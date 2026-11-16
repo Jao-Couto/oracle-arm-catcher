@@ -523,10 +523,11 @@ def report_existing(instance: InstanceInfo) -> Result:
 
 def wait_for_running(gateway: Gateway, instance: InstanceInfo, timeout: int,
                      sleep: Callable[[float], None], now: Callable[[], float],
-                     poll_interval: float = 15.0) -> Result:
+                     poll_interval: float = 15.0, report: Optional[dict] = None) -> Result:
     deadline = now() + timeout
     current = instance
     while True:
+        _record(report, current)
         state = current.lifecycle_state
         if state == "RUNNING":
             log(f"VM criada e RUNNING: {current.id}", "notice")
@@ -549,9 +550,17 @@ def wait_for_running(gateway: Gateway, instance: InstanceInfo, timeout: int,
         log(f"Estado atual: {current.lifecycle_state}")
 
 
+def _record(report: Optional[dict], instance: InstanceInfo) -> None:
+    """Guarda OCID/estado da VM para os outputs do workflow (aviso por issue)."""
+    if report is not None:
+        report["instance_id"] = instance.id
+        report["instance_state"] = instance.lifecycle_state
+
+
 def run(settings: Settings, gateway: Gateway,
         sleep: Optional[Callable[[float], None]] = None,
-        now: Optional[Callable[[], float]] = None) -> Result:
+        now: Optional[Callable[[], float]] = None,
+        report: Optional[dict] = None) -> Result:
     sleep = sleep or time.sleep
     now = now or time.time
     # 1. Região: Always Free só vale na home region.
@@ -571,6 +580,7 @@ def run(settings: Settings, gateway: Gateway,
     # Procura na tenancy toda (não só no compartment alvo): mais conservador contra duplicatas.
     existing = find_existing_target(all_instances, settings)
     if existing is not None:
+        _record(report, existing)
         return report_existing(existing)
 
     # 3. Proteção Always Free (A1 + armazenamento).
@@ -624,7 +634,7 @@ def run(settings: Settings, gateway: Gateway,
     log(f"Oracle aceitou a criação: {instance.id} (estado {instance.lifecycle_state})", "notice")
 
     # 6. Só considera concluído quando RUNNING.
-    return wait_for_running(gateway, instance, settings.running_wait_seconds, sleep, now)
+    return wait_for_running(gateway, instance, settings.running_wait_seconds, sleep, now, report=report)
 
 
 # ---------------------------------------------------------------------------
@@ -833,12 +843,18 @@ class OciGateway:
 # ---------------------------------------------------------------------------
 
 
-def write_outputs(result: Result) -> None:
+def write_outputs(result: Result, report: Optional[dict] = None) -> None:
+    report = report or {}
     path = os.environ.get("GITHUB_OUTPUT")
     if path:
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(f"result={result.value}\n")
             fh.write(f"done={'true' if result in DONE_RESULTS else 'false'}\n")
+            # OCID e estado da VM (não são credenciais). Valores validados para não quebrar o arquivo.
+            for key in ("instance_id", "instance_state"):
+                value = str(report.get(key, ""))
+                if re.fullmatch(r"[A-Za-z0-9._:-]*", value):
+                    fh.write(f"{key}={value}\n")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as fh:
@@ -847,13 +863,14 @@ def write_outputs(result: Result) -> None:
 
 def main(environ: Optional[dict] = None,
          gateway_factory: Callable[[Settings], Gateway] = OciGateway) -> int:
+    report: dict = {}
     try:
         settings = load_settings(environ)
         log(
             f"Região {settings.region} | shape {A1_SHAPE} | {settings.ocpus:g} OCPU / "
             f"{settings.memory_gb:g} GB / boot {settings.boot_volume_gb} GB | nome '{settings.display_name}'"
         )
-        result = run(settings, gateway_factory(settings))
+        result = run(settings, gateway_factory(settings), report=report)
     except Exception as exc:  # noqa: BLE001 - classificamos tudo em Result
         result, message = describe_exception(exc)
         level = "error" if EXIT_CODES[result] else "warning"
@@ -864,7 +881,7 @@ def main(environ: Optional[dict] = None,
             message = "OCI respondeu 429 (TooManyRequests). Aguardando o próximo agendamento (backoff)."
         log(message, level)
     log(f"Resultado: {result.value}")
-    write_outputs(result)
+    write_outputs(result, report)
     return EXIT_CODES[result]
 
 

@@ -36,6 +36,8 @@ jobs:
     outputs:
       result: ${{ steps.catcher.outputs.result }}
       done: ${{ steps.catcher.outputs.done }}
+      instance_id: ${{ steps.catcher.outputs.instance_id }}
+      instance_state: ${{ steps.catcher.outputs.instance_state }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,19 +89,43 @@ jobs:
         run: python -I -u scripts/arm_catcher.py
 
   disable-schedule:
-    name: Desabilitar agendamento (VM já existe)
+    name: Desabilitar agendamento e avisar (VM já existe)
     needs: catch
     if: needs.catch.outputs.done == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      actions: write
+      actions: write # desabilitar o workflow
+      issues: write # abrir a issue de aviso (o GitHub envia e-mail pela menção)
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RESULT: ${{ needs.catch.outputs.result }}
+      INSTANCE_ID: ${{ needs.catch.outputs.instance_id }}
+      INSTANCE_STATE: ${{ needs.catch.outputs.instance_state }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Desabilitar este workflow
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RESULT: ${{ needs.catch.outputs.result }}
         run: |
           gh workflow disable oracle-arm-catcher.yml
           echo "::notice::VM confirmada (resultado: ${RESULT}). Workflow desabilitado; nenhuma nova tentativa será feita."
+
+      - name: Abrir issue de aviso (notificação por e-mail)
+        # Roda mesmo se a desativação falhar, para o aviso não se perder.
+        if: ${{ !cancelled() }}
+        run: |
+          body="$(printf '%s\n' \
+            "@${GITHUB_REPOSITORY_OWNER} a VM Oracle ARM está pronta." \
+            "" \
+            "- Resultado: \`${RESULT}\`" \
+            "- Estado: \`${INSTANCE_STATE:-desconhecido}\`" \
+            "- OCID: \`${INSTANCE_ID:-desconhecido}\`" \
+            "- Execução: ${RUN_URL}" \
+            "" \
+            "O agendamento foi desabilitado. Pegue o IP público em Compute → Instances" \
+            "e conecte com: \`ssh -i ~/.ssh/oracle_docker_server ubuntu@<IP_PUBLICO>\`" \
+            "(veja a seção 14 do README).")"
+          gh issue create \
+            --title "✅ VM Oracle ARM pronta: oracle-docker-server" \
+            --body "$body" \
+            --assignee "${GITHUB_REPOSITORY_OWNER}"
