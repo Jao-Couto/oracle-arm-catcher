@@ -221,3 +221,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- oracle-arm-catcher: nunca versionar credenciais ---
+*.pem
+*.key
+*.ppk
+.oci/
+oci_api_key*
+id_rsa*
+id_ed25519*
+id_ecdsa*
+*.tfvars

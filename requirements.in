@@ -1,0 +1,3 @@
+# Dependências de runtime (fixadas). Gere o lock com:
+#   uv pip compile requirements.in --generate-hashes --python-version 3.13 --python-platform x86_64-unknown-linux-gnu -o requirements.lock
+oci==2.191.0

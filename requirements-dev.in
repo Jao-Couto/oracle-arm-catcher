@@ -1,0 +1,4 @@
+# Dependências de desenvolvimento/testes. Gere o lock com:
+#   uv pip compile requirements-dev.in --generate-hashes --python-version 3.13 -o requirements-dev.lock
+-r requirements.in
+pytest==9.2.0

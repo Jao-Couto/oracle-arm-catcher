@@ -1,0 +1,105 @@
+name: Oracle ARM Catcher
+
+# Tenta criar a VM Always Free (VM.Standard.A1.Flex) uma vez por execução.
+# Ao confirmar que a VM existe (RUNNING ou já criada), desabilita o próprio agendamento.
+# Documentação completa: README.md
+
+on:
+  schedule:
+    # A cada 30 minutos (~1.440 execuções/mês, dentro da cota gratuita de um repositório
+    # privado no plano Free). Os minutos 2 e 32 evitam o início da hora, horário de maior
+    # carga em que execuções agendadas atrasam ou são descartadas.
+    - cron: "2-59/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Somente validar (não cria a VM)"
+        type: boolean
+        default: true
+
+# Nenhuma permissão por padrão; cada job declara o mínimo de que precisa.
+permissions: {}
+
+# Uma execução por vez. Não cancela a execução em andamento (ela pode estar
+# aguardando a VM recém-criada chegar a RUNNING); a nova fica na fila.
+concurrency:
+  group: oracle-arm-catcher
+  cancel-in-progress: false
+
+jobs:
+  catch:
+    name: Tentar criar a VM
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.catcher.outputs.result }}
+      done: ${{ steps.catcher.outputs.done }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configurar Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.lock
+
+      - name: Instalar dependências (versões e hashes fixados)
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes \
+            --only-binary=:all: -r requirements.lock
+
+      - name: Tentar provisionar (uma tentativa)
+        id: catcher
+        env:
+          # Credenciais e identificadores (GitHub Secrets).
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_PRIVATE_KEY_PASSPHRASE: ${{ secrets.OCI_PRIVATE_KEY_PASSPHRASE }}
+          OCI_COMPARTMENT_OCID: ${{ secrets.OCI_COMPARTMENT_OCID }}
+          OCI_SUBNET_OCID: ${{ secrets.OCI_SUBNET_OCID }}
+          OCI_SSH_PUBLIC_KEY: ${{ secrets.OCI_SSH_PUBLIC_KEY }}
+          OCI_IMAGE_OCID: ${{ secrets.OCI_IMAGE_OCID }}
+          # Parâmetros não sensíveis da VM.
+          OCI_REGION: sa-saopaulo-1
+          INSTANCE_DISPLAY_NAME: oracle-docker-server
+          INSTANCE_OCPUS: "4"
+          INSTANCE_MEMORY_GB: "24"
+          INSTANCE_BOOT_VOLUME_GB: "100"
+          # Limite A1 assumido como gratuito (proteção do script). O limite Always Free oficial
+          # é 2 OCPU / 12 GB; 4 / 24 só não é cobrado em contas Pay As You Go que mantiveram o
+          # limite antigo (não confirmado pela Oracle). Verifique Billing → Cost Analysis.
+          A1_OCPU_LIMIT: "4"
+          A1_MEMORY_LIMIT_GB: "24"
+          IMAGE_OS: Canonical Ubuntu
+          IMAGE_OS_VERSION: "24.04"
+          ASSIGN_PUBLIC_IP: "true"
+          RUNNING_WAIT_SECONDS: "480"
+          # Agendamentos nunca são dry run; execução manual usa o input (padrão: true).
+          DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+        run: python -I -u scripts/arm_catcher.py
+
+  disable-schedule:
+    name: Desabilitar agendamento (VM já existe)
+    needs: catch
+    if: needs.catch.outputs.done == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Desabilitar este workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.catch.outputs.result }}
+        run: |
+          gh workflow disable oracle-arm-catcher.yml
+          echo "::notice::VM confirmada (resultado: ${RESULT}). Workflow desabilitado; nenhuma nova tentativa será feita."
