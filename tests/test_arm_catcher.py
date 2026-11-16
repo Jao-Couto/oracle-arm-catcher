@@ -218,7 +218,7 @@ class TestSettings:
         s = ac.load_settings(base_env(**env))
         assert (s.ocpus, s.memory_gb, s.boot_volume_gb) == (4.0, 24.0, 100)
         assert s.region == "sa-saopaulo-1" and s.display_name == "oracle-docker-server"
-        assert '- cron: "2-59/30 * * * *"' in wf.read_text()
+        assert '- cron: "2,32 * * * *"' in wf.read_text()
 
     def test_retry_token_from_run(self):
         s = ac.load_settings(base_env(GITHUB_RUN_ID="42", GITHUB_RUN_ATTEMPT="2"))

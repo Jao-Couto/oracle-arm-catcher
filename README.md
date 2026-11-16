@@ -444,13 +444,13 @@ Se quiser, revogue também a API key do usuário `github-arm-catcher` no console
   | 5 min | `2-59/5 * * * *` | ~8.640 | Não |
   | 15 min | `2-59/15 * * * *` | ~2.880 | Não (cabe no Pro: 3.000) |
   | 20 min | `2-59/20 * * * *` | ~2.160 | Por pouco, não (cabe no Pro) |
-  | **30 min (atual)** | `2-59/30 * * * *` | ~1.440 | **Sim** |
+  | **30 min (atual)** | `2,32 * * * *` | ~1.440 | **Sim** |
 
   Outra opção: tornar o repositório **público**. Runners padrão são gratuitos em repositórios
   públicos, e os secrets continuam protegidos, mas os logs (OCIDs da VM, horários) ficam visíveis.
   Repositórios públicos também têm o agendamento desativado após 60 dias sem atividade.
 - O agendamento pode **atrasar ou ser descartado** em horários de pico. O início de cada hora é o
-  pior momento, por isso o cron roda nos minutos 2 e 32 (`2-59/30`). Agendamentos rodam só na branch
+  pior momento, por isso o cron roda nos minutos 2 e 32 (`2,32`). Agendamentos rodam só na branch
   padrão.
 - Acompanhe o consumo em **Settings (da conta) → Billing → Usage** e configure alertas de 90%/100%.
 

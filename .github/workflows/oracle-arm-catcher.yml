@@ -9,7 +9,7 @@ on:
     # A cada 30 minutos (~1.440 execuções/mês, dentro da cota gratuita de um repositório
     # privado no plano Free). Os minutos 2 e 32 evitam o início da hora, horário de maior
     # carga em que execuções agendadas atrasam ou são descartadas.
-    - cron: "2-59/30 * * * *"
+    - cron: "2,32 * * * *"
   workflow_dispatch:
     inputs:
       dry_run:
