@@ -5,9 +5,9 @@ Este repositório cria automaticamente uma VM **Oracle Cloud Ampere A1**
 **São Paulo (`sa-saopaulo-1`)**. Um workflow do GitHub Actions faz **uma tentativa a cada 30 minutos**
 até a Oracle ter capacidade. Depois que a VM é confirmada, o workflow **se desliga sozinho**.
 
-> O cron do próprio GitHub nunca disparou neste repositório. As tentativas a cada 30 min vêm de um
-> **disparo externo** (cron-job.org chamando a API do GitHub), descrito na
-> [seção 8.1](#81-disparo-externo-a-cada-30-min-cron-joborg).
+> O cron do próprio GitHub nunca disparou neste repositório, por isso o workflow **não tem
+> `schedule:`**. As tentativas a cada 30 min vêm só do **disparo externo** (cron-job.org chamando
+> a API do GitHub), descrito na [seção 8.1](#81-disparo-externo-a-cada-30-min-cron-joborg).
 
 > A VM fica **dentro do limite Always Free oficial**: 2 OCPUs e 12 GB de RAM (todo o A1 gratuito
 > da tenancy) e boot de 100 GB (metade dos 200 GB gratuitos de armazenamento em bloco).
@@ -43,7 +43,6 @@ serviços web ficam para depois, com você no controle (veja a [seção 14](#14-
 
 ```
 cron-job.org (a cada 30 min) ── POST /dispatches ──┐
-cron do GitHub (2,32 * * * *; não disparou aqui) ──┤
 execução manual (Actions / gh workflow run) ───────┘
                                                    ▼
 GitHub Actions
@@ -93,7 +92,7 @@ classificação de erros segue a do projeto de referência e a
 
 | Arquivo | Função |
 |---|---|
-| `.github/workflows/oracle-arm-catcher.yml` | Workflow (cron, manual, concorrência, permissões mínimas, auto-desativação) |
+| `.github/workflows/oracle-arm-catcher.yml` | Workflow (`workflow_dispatch` manual/externo, concorrência, permissões mínimas, auto-desativação) |
 | `scripts/arm_catcher.py` | Lógica de provisionamento (uma tentativa, idempotente) |
 | `tests/test_arm_catcher.py` | Testes (duplicatas, capacidade, erros, segredos nos logs, contrato com o SDK) |
 | `requirements.in` / `requirements.lock` | Dependência de runtime e lock com hashes (usado no CI) |
@@ -295,9 +294,8 @@ Confira os nomes (os valores nunca são exibidos):
 gh secret list
 ```
 
-> **Ordem recomendada:** configure os secrets **antes** de enviar o workflow para a branch padrão.
-> O agendamento começa a valer assim que o arquivo chega na `main`. Sem secrets, cada execução
-> falharia com `config_error`.
+> **Ordem recomendada:** configure os secrets **antes** de ativar o job no cron-job.org.
+> Sem secrets, cada execução falharia com `config_error`.
 
 ---
 
@@ -316,8 +314,9 @@ Comece sempre por ele.
 gh workflow run oracle-arm-catcher.yml -f dry_run=true
 ```
 
-Quando o dry run terminar com `Resultado: dry_run`, a automação está pronta. Execuções agendadas
-**nunca** são dry run. Para forçar uma tentativa real agora:
+Quando o dry run terminar com `Resultado: dry_run`, a automação está pronta. O cron-job.org
+envia `dry_run=false`, então as execuções dele são tentativas reais. Para forçar uma tentativa
+real agora:
 
 ```bash
 gh workflow run oracle-arm-catcher.yml -f dry_run=false
@@ -329,8 +328,8 @@ gh workflow run oracle-arm-catcher.yml -f dry_run=false
 quase 3 h sem nenhuma execução agendada, mesmo com o workflow ativo, cron válido, commits vinculados
 à conta e depois de desabilitar e reabilitar o workflow. As execuções manuais sempre funcionaram.
 A solução é chamar a mesma API usada no disparo manual (`workflow_dispatch`) a partir de um cron
-externo. O agendamento do GitHub também pode atrasar ou descartar execuções em horários de pico
-(veja a [seção 12](#12-limites-e-custos-do-github-actions)).
+externo. Em 17/11/2026 o bloco `schedule:` foi removido do workflow, e o cron-job.org passou a ser
+a **única** fonte automática de tentativas.
 
 **1. Token restrito no GitHub**
 
@@ -373,9 +372,10 @@ Essas execuções aparecem com o evento **`workflow_dispatch`**, não `schedule`
 
 - **Não duplica a VM:** a `concurrency` do workflow e a checagem de VM existente valem para
   qualquer forma de disparo.
-- **Consumo de minutos:** se o cron do GitHub começar a funcionar, as duas fontes vão disparar
-  (~2.880 min/mês, acima da cota gratuita). Se aparecerem execuções `schedule` em
-  `gh run list`, desligue o job do cron-job.org ou remova o bloco `schedule:` do workflow.
+- **Pausar ou mudar a frequência:** pause o job ou troque o intervalo no cron-job.org. Não é
+  preciso mexer no repositório.
+- **Se o token expirar:** as chamadas passam a falhar (HTTP 401) e as tentativas param em
+  silêncio, sem execução no GitHub. Renove o token antes do vencimento e atualize o header.
 - **Depois do sucesso:** o workflow se desabilita sozinho, e as chamadas do cron-job.org passam a
   falhar sem efeito. Apague o job e revogue o token (veja a [seção 11](#11-desativar-a-automação)).
 
@@ -415,20 +415,21 @@ Cada execução escreve `Resultado: <valor>` no log e expõe `result` / `done` c
 
 | `result` | Status no GitHub | Significado | O que acontece |
 |---|---|---|---|
-| `created` | ✅ | Oracle aceitou e a VM chegou a **RUNNING**. O log mostra o OCID | Agendamento **desabilitado** e **issue de aviso** aberta (e-mail) |
-| `exists` | ✅ | A VM alvo já existe (RUNNING, STOPPED etc.) | Agendamento **desabilitado** e **issue de aviso** aberta. Nada é criado |
+| `created` | ✅ | Oracle aceitou e a VM chegou a **RUNNING**. O log mostra o OCID | Workflow **desabilitado** e **issue de aviso** aberta (e-mail) |
+| `exists` | ✅ | A VM alvo já existe (RUNNING, STOPPED etc.) | Workflow **desabilitado** e **issue de aviso** aberta. Nada é criado |
 | `provisioning` | ✅ | A VM existe, mas ainda está PROVISIONING/STARTING (ou não chegou a RUNNING em 8 min) | Nada é criado. A próxima execução confirma |
-| `no_capacity` | ✅ | `Out of host capacity`, o caso normal | Tenta de novo no próximo cron |
-| `rate_limited` | ✅ (aviso) | HTTP 429 da OCI | Espera o próximo cron (backoff natural de 30 min) |
-| `transient_error` | ✅ (aviso) | 5xx, `409 IncorrectState`, timeout/rede | Tenta de novo no próximo cron |
+| `no_capacity` | ✅ | `Out of host capacity`, o caso normal | Tenta de novo no próximo disparo |
+| `rate_limited` | ✅ (aviso) | HTTP 429 da OCI | Espera o próximo disparo (backoff natural de 30 min) |
+| `transient_error` | ✅ (aviso) | 5xx, `409 IncorrectState`, timeout/rede | Tenta de novo no próximo disparo |
 | `dry_run` | ✅ | Validação manual sem criação | Nada |
 | `auth_error` | ❌ exit 10 | 401: usuário, fingerprint, chave ou região errados | Corrija os secrets |
 | `quota_exceeded` | ❌ exit 11 | `LimitExceeded` / `QuotaExceeded` da OCI, **ou** a proteção Always Free do script | Libere a cota ou revise as instâncias/volumes existentes |
 | `config_error` | ❌ exit 12 | Secrets ausentes/malformados, OCID inexistente (404), sem permissão IAM, subnet privada, região que não é a home | Corrija a configuração (a mensagem diz o quê) |
 | `launch_failed` | ❌ exit 13 | A Oracle aceitou, mas a instância foi para TERMINATED | Veja o Work Request no console |
 
-Os erros fatais (❌) **não** desativam o agendamento. O GitHub envia e-mail de falha (para quem
-alterou o cron por último) e o workflow continua tentando até você corrigir ou desativar.
+Os erros fatais (❌) **não** desativam o workflow. O GitHub envia e-mail de falha para quem
+disparou a execução (o dono do token usado no cron-job.org), e as tentativas continuam até você
+corrigir ou pausar o job.
 
 **Retry e rate limit:** o `LaunchInstance` é chamado **uma única vez** por execução, sem retry
 automático. As leituras (listar instâncias, imagens etc.) usam retry curto com backoff
@@ -499,23 +500,20 @@ Se quiser, revogue também a API key do usuário `github-arm-catcher` no console
   dividem a mesma cota.
 - A cada 5 minutos seriam ~8.640 min/mês. No plano Free sem forma de pagamento, a cota acabaria em
   ~7 dias e as execuções seriam bloqueadas. Com pagamento, sairia ≈ US$ 40/mês de excedente.
-- Outras frequências (troque o `cron` no workflow):
+- Outras frequências (troque o intervalo do job no cron-job.org):
 
-  | Frequência | `cron` | Minutos/mês | Cabe no Free (2.000)? |
-  |---|---|---|---|
-  | 5 min | `2-59/5 * * * *` | ~8.640 | Não |
-  | 15 min | `2-59/15 * * * *` | ~2.880 | Não (cabe no Pro: 3.000) |
-  | 20 min | `2-59/20 * * * *` | ~2.160 | Por pouco, não (cabe no Pro) |
-  | **30 min (atual)** | `2,32 * * * *` | ~1.440 | **Sim** |
+  | Frequência | Minutos/mês | Cabe no Free (2.000)? |
+  |---|---|---|
+  | 5 min | ~8.640 | Não |
+  | 15 min | ~2.880 | Não (cabe no Pro: 3.000) |
+  | 20 min | ~2.160 | Por pouco, não (cabe no Pro) |
+  | **30 min (atual)** | ~1.440 | **Sim** |
 
   Outra opção: tornar o repositório **público**. Runners padrão são gratuitos em repositórios
   públicos, e os secrets continuam protegidos, mas os logs (OCIDs da VM, horários) ficam visíveis.
-  Repositórios públicos também têm o agendamento desativado após 60 dias sem atividade.
-- O agendamento pode **atrasar ou ser descartado** em horários de pico. O início de cada hora é o
-  pior momento, por isso o cron roda nos minutos 2 e 32 (`2,32`). Agendamentos rodam só na branch
-  padrão. **Neste repositório o cron nunca disparou**, e o disparo vem do cron-job.org
-  ([seção 8.1](#81-disparo-externo-a-cada-30-min-cron-joborg)). O consumo é o mesmo: ~1.440
-  min/mês, contanto que só uma das duas fontes esteja ativa.
+- O workflow **não usa o cron do GitHub** (`schedule:`), que nunca disparou neste repositório.
+  O disparo vem do cron-job.org ([seção 8.1](#81-disparo-externo-a-cada-30-min-cron-joborg)),
+  com o mesmo consumo: ~1.440 min/mês.
 - Acompanhe o consumo em **Settings (da conta) → Billing → Usage** e configure alertas de 90%/100%.
 
 ---

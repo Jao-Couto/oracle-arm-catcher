@@ -219,7 +219,10 @@ class TestSettings:
         assert (s.ocpus, s.memory_gb, s.boot_volume_gb) == (2.0, 12.0, 100)
         assert (s.a1_ocpu_limit, s.a1_memory_limit_gb) == (2.0, 12.0)
         assert s.region == "sa-saopaulo-1" and s.display_name == "oracle-docker-server"
-        assert '- cron: "2,32 * * * *"' in wf.read_text()
+        text = wf.read_text()
+        # Sem cron do GitHub: o disparo vem só do cron-job.org (workflow_dispatch).
+        assert re.search(r"^\s+schedule:", text, re.M) is None
+        assert re.search(r"^\s+workflow_dispatch:", text, re.M)
 
     def test_retry_token_from_run(self):
         s = ac.load_settings(base_env(GITHUB_RUN_ID="42", GITHUB_RUN_ATTEMPT="2"))

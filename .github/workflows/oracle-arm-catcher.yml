@@ -1,15 +1,13 @@
 name: Oracle ARM Catcher
 
 # Tenta criar a VM Always Free (VM.Standard.A1.Flex) uma vez por execução.
-# Ao confirmar que a VM existe (RUNNING ou já criada), desabilita o próprio agendamento.
+# Ao confirmar que a VM existe (RUNNING ou já criada), desabilita o próprio workflow.
 # Documentação completa: README.md
+#
+# Sem `schedule:`: o cron do GitHub nunca disparou neste repositório. As tentativas a cada
+# 30 min vêm do cron-job.org, que chama a API workflow_dispatch com dry_run=false (README, 8.1).
 
 on:
-  schedule:
-    # A cada 30 minutos (~1.440 execuções/mês, dentro da cota gratuita de um repositório
-    # privado no plano Free). Os minutos 2 e 32 evitam o início da hora, horário de maior
-    # carga em que execuções agendadas atrasam ou são descartadas.
-    - cron: "2,32 * * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -82,12 +80,12 @@ jobs:
           IMAGE_OS_VERSION: "24.04"
           ASSIGN_PUBLIC_IP: "true"
           RUNNING_WAIT_SECONDS: "480"
-          # Agendamentos nunca são dry run; execução manual usa o input (padrão: true).
+          # Padrão do input é true (só valida). O cron-job.org envia dry_run=false.
           DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
         run: python -I -u scripts/arm_catcher.py
 
   disable-schedule:
-    name: Desabilitar agendamento e avisar (VM já existe)
+    name: Desabilitar workflow e avisar (VM já existe)
     needs: catch
     if: needs.catch.outputs.done == 'true'
     runs-on: ubuntu-latest
@@ -120,7 +118,8 @@ jobs:
             "- OCID: \`${INSTANCE_ID:-desconhecido}\`" \
             "- Execução: ${RUN_URL}" \
             "" \
-            "O agendamento foi desabilitado. Pegue o IP público em Compute → Instances" \
+            "O workflow foi desabilitado: apague o job no cron-job.org e revogue o token." \
+            "Pegue o IP público em Compute → Instances" \
             "e conecte com: \`ssh -i ~/.ssh/oracle_docker_server ubuntu@<IP_PUBLICO>\`" \
             "(veja a seção 14 do README).")"
           gh issue create \
