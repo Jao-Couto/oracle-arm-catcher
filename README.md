@@ -1,21 +1,18 @@
 # Oracle ARM Catcher (GitHub Actions)
 
 Este repositório cria automaticamente uma VM **Oracle Cloud Ampere A1**
-(`VM.Standard.A1.Flex`, **4 OCPUs, 24 GB RAM, boot de 100 GB**, Ubuntu 24.04 ARM64) na região
+(`VM.Standard.A1.Flex`, **2 OCPUs, 12 GB RAM, boot de 100 GB**, Ubuntu 24.04 ARM64) na região
 **São Paulo (`sa-saopaulo-1`)**. Um workflow do GitHub Actions faz **uma tentativa a cada 30 minutos**
 até a Oracle ter capacidade. Depois que a VM é confirmada, o workflow **se desliga sozinho**.
 
-> ⚠️ **4 OCPU / 24 GB passa do limite Always Free oficial atual (2 OCPU / 12 GB).**
-> - **Conta Always Free (sem upgrade):** a Oracle deve recusar com `LimitExceeded` e cada execução
->   falha com `quota_exceeded`. Nada é criado nem cobrado.
-> - **Conta Pay As You Go:** a criação pode funcionar. Há relatos de que contas PAYG mantiveram o
->   antigo 4 / 24 sem cobrança, mas a Oracle **não confirma**. O excedente pode ser cobrado.
->   Confira em **Billing → Cost Analysis** nos primeiros dias e mantenha um budget alert.
-> - Para voltar ao limite oficial, ajuste no workflow `INSTANCE_OCPUS: "2"`,
->   `INSTANCE_MEMORY_GB: "12"`, `A1_OCPU_LIMIT: "2"` e `A1_MEMORY_LIMIT_GB: "12"`
->   ([seção 6](#6-lista-exata-dos-github-secrets)).
->
-> O disco de 100 GB cabe nos 200 GB gratuitos de armazenamento em bloco.
+> O cron do próprio GitHub nunca disparou neste repositório. As tentativas a cada 30 min vêm de um
+> **disparo externo** (cron-job.org chamando a API do GitHub), descrito na
+> [seção 8.1](#81-disparo-externo-a-cada-30-min-cron-joborg).
+
+> A VM fica **dentro do limite Always Free oficial**: 2 OCPUs e 12 GB de RAM (todo o A1 gratuito
+> da tenancy) e boot de 100 GB (metade dos 200 GB gratuitos de armazenamento em bloco).
+> Contas Pay As You Go reportadamente mantêm o antigo 4 OCPU / 24 GB sem cobrança, mas a Oracle
+> não confirma. Para tentar isso, veja `A1_OCPU_LIMIT` na [seção 6](#6-lista-exata-dos-github-secrets).
 
 O workflow só cria a VM. Ele não instala aplicações e não abre portas. Docker, PostgreSQL e os
 serviços web ficam para depois, com você no controle (veja a [seção 14](#14-acesso-à-vm-via-ssh)).
@@ -31,7 +28,7 @@ serviços web ficam para depois, com você no controle (veja a [seção 14](#14-
 5. [Obter os OCIDs](#5-obter-os-ocids)
 6. [Lista exata dos GitHub Secrets](#6-lista-exata-dos-github-secrets)
 7. [Configurar cada secret](#7-configurar-cada-secret)
-8. [Executar manualmente](#8-executar-manualmente)
+8. [Executar manualmente](#8-executar-manualmente) e [disparo externo](#81-disparo-externo-a-cada-30-min-cron-joborg)
 9. [Verificar os logs](#9-verificar-os-logs)
 10. [Identificar sucesso e erros](#10-identificar-sucesso-e-erros)
 11. [Desativar a automação](#11-desativar-a-automação)
@@ -45,7 +42,11 @@ serviços web ficam para depois, com você no controle (veja a [seção 14](#14-
 ## 1. Visão geral da arquitetura
 
 ```
-GitHub Actions (cron a cada 30 min, ou manual)
+cron-job.org (a cada 30 min) ── POST /dispatches ──┐
+cron do GitHub (2,32 * * * *; não disparou aqui) ──┤
+execução manual (Actions / gh workflow run) ───────┘
+                                                   ▼
+GitHub Actions
 │
 ├─ job "catch"   (permissions: contents: read)
 │   ├─ checkout + Python 3.13 (actions fixadas por SHA)
@@ -56,7 +57,7 @@ GitHub Actions (cron a cada 30 min, ou manual)
 │        3. procura a VM alvo (nome "oracle-docker-server" OU tag managed-by=oracle-arm-catcher)
 │             RUNNING/STOPPED...   → "exists"        (não cria)
 │             PROVISIONING/STARTING → "provisioning" (não cria)
-│        4. proteção de cota: A1 em uso + 4 OCPU/24 GB ≤ A1_OCPU_LIMIT/A1_MEMORY_LIMIT_GB (4/24),
+│        4. proteção Always Free: A1 em uso + 2 OCPU/12 GB ≤ A1_OCPU_LIMIT/A1_MEMORY_LIMIT_GB (2/12),
 │           volumes existentes + 100 GB ≤ 200 GB
 │        5. valida subnet (pública) e imagem Ubuntu 24.04 aarch64 compatível com A1.Flex
 │        6. LaunchInstance (1 chamada, sem retry automático, com opc-retry-token)
@@ -107,9 +108,8 @@ classificação de erros segue a do projeto de referência e a
    Instâncias Always Free só podem ser criadas na home region, e ela não pode ser trocada depois.
    O script confere isso e falha com `config_error` se a região não for a home region.
 2. **Nenhuma outra instância A1** ocupando a cota (o script se recusa a criar se a soma passar de
-   `A1_OCPU_LIMIT` / `A1_MEMORY_LIMIT_GB`, hoje 4 / 24) e **no máximo 100 GB** já usados em
+   `A1_OCPU_LIMIT` / `A1_MEMORY_LIMIT_GB`, hoje 2 / 12) e **no máximo 100 GB** já usados em
    boot/block volumes (100 + 100 = 200 GB).
-   Para 4 OCPU / 24 GB a conta precisa ser **Pay As You Go** (veja o aviso no topo).
 3. **Uma VCN com subnet pública** ([seção 4](#4-configurar-vcn-e-subnet)).
 4. **Um usuário de API com permissões mínimas** ([seção 3](#3-criar-a-api-key)).
 5. **Um par de chaves SSH** para acessar a VM:
@@ -243,14 +243,15 @@ valores de secrets).
 | `OCI_IMAGE_OCID` | não | Fixa uma imagem. Vazio = Ubuntu 24.04 aarch64 mais recente compatível com A1.Flex (validada pelo script) |
 
 **Não são secrets** (estão no próprio workflow, em `env:`): `OCI_REGION=sa-saopaulo-1`,
-`INSTANCE_DISPLAY_NAME=oracle-docker-server`, `INSTANCE_OCPUS=4`, `INSTANCE_MEMORY_GB=24`,
-`INSTANCE_BOOT_VOLUME_GB=100`, `A1_OCPU_LIMIT=4`, `A1_MEMORY_LIMIT_GB=24`,
+`INSTANCE_DISPLAY_NAME=oracle-docker-server`, `INSTANCE_OCPUS=2`, `INSTANCE_MEMORY_GB=12`,
+`INSTANCE_BOOT_VOLUME_GB=100`, `A1_OCPU_LIMIT=2`, `A1_MEMORY_LIMIT_GB=12`,
 `IMAGE_OS=Canonical Ubuntu`, `IMAGE_OS_VERSION=24.04`, `ASSIGN_PUBLIC_IP=true`,
 `RUNNING_WAIT_SECONDS=480`.
 
 `A1_OCPU_LIMIT` e `A1_MEMORY_LIMIT_GB` definem quanto de A1 você assume como gratuito na sua conta.
-O padrão do script, quando não definidos, é o limite oficial: 2 / 12. O máximo aceito é 4 / 24, o
-antigo Always Free. O script rejeita VM maior que esse limite, ou que somada às instâncias A1
+O workflow usa o limite oficial, 2 / 12, que também é o padrão do script. O máximo aceito é 4 / 24,
+o antigo Always Free: só aumente se a sua conta for Pay As You Go e você aceitar o risco de
+cobrança. Nesse caso, aumente também `INSTANCE_OCPUS` / `INSTANCE_MEMORY_GB`. O script rejeita VM maior que esse limite, ou que somada às instâncias A1
 existentes passe dele, e boot fora de 50–200 GB.
 
 ---
@@ -321,6 +322,62 @@ Quando o dry run terminar com `Resultado: dry_run`, a automação está pronta. 
 ```bash
 gh workflow run oracle-arm-catcher.yml -f dry_run=false
 ```
+
+### 8.1 Disparo externo a cada 30 min (cron-job.org)
+
+**Por quê:** neste repositório o cron do GitHub (`schedule`) nunca disparou. Em 16/11/2026 passaram
+quase 3 h sem nenhuma execução agendada, mesmo com o workflow ativo, cron válido, commits vinculados
+à conta e depois de desabilitar e reabilitar o workflow. As execuções manuais sempre funcionaram.
+A solução é chamar a mesma API usada no disparo manual (`workflow_dispatch`) a partir de um cron
+externo. O agendamento do GitHub também pode atrasar ou descartar execuções em horários de pico
+(veja a [seção 12](#12-limites-e-custos-do-github-actions)).
+
+**1. Token restrito no GitHub**
+
+- **GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens →
+  Generate new token**.
+- **Repository access:** *Only select repositories* → este repositório.
+- **Repository permissions → Actions: Read and write**. Todo o resto: *No access*.
+- **Expiration:** defina um prazo (ex.: 90 dias) e renove se a caçada passar disso.
+
+Com isso, o token só consegue disparar e gerenciar workflows deste repositório. Ele fica guardado
+**apenas** no cron-job.org: não coloque esse token no repositório nem nos secrets.
+
+**2. Job no [cron-job.org](https://cron-job.org)** (conta gratuita)
+
+| Campo | Valor |
+|---|---|
+| URL | `https://api.github.com/repos/<DONO>/<REPOSITORIO>/actions/workflows/oracle-arm-catcher.yml/dispatches` |
+| Schedule | A cada 30 minutos |
+| Request method | `POST` |
+| Header | `Authorization: Bearer <TOKEN>` |
+| Header | `Accept: application/vnd.github+json` |
+| Header | `X-GitHub-Api-Version: 2022-11-28` |
+| Header | `Content-Type: application/json` |
+| Request body | `{"ref":"main","inputs":{"dry_run":"false"}}` |
+
+O `"dry_run":"false"` é **obrigatório**. Sem ele vale o padrão do disparo manual (`true`), que só
+valida e nunca cria a VM.
+
+**3. Teste**
+
+Use *Test run* no cron-job.org. A resposta deve ser **HTTP 204** e a execução aparece logo depois:
+
+```bash
+gh run list --workflow=oracle-arm-catcher.yml --limit 3
+```
+
+Essas execuções aparecem com o evento **`workflow_dispatch`**, não `schedule`.
+
+**Cuidados**
+
+- **Não duplica a VM:** a `concurrency` do workflow e a checagem de VM existente valem para
+  qualquer forma de disparo.
+- **Consumo de minutos:** se o cron do GitHub começar a funcionar, as duas fontes vão disparar
+  (~2.880 min/mês, acima da cota gratuita). Se aparecerem execuções `schedule` em
+  `gh run list`, desligue o job do cron-job.org ou remova o bloco `schedule:` do workflow.
+- **Depois do sucesso:** o workflow se desabilita sozinho, e as chamadas do cron-job.org passam a
+  falhar sem efeito. Apague o job e revogue o token (veja a [seção 11](#11-desativar-a-automação)).
 
 ---
 
@@ -416,6 +473,11 @@ Para reativar (ex.: depois de excluir a VM e querer capturar outra):
 gh workflow enable oracle-arm-catcher.yml
 ```
 
+**Disparo externo:** desabilitar o workflow já faz as chamadas do cron-job.org falharem sem
+efeito. Para limpar de vez, apague (ou pause) o job no cron-job.org e revogue o token em
+**GitHub → Settings → Developer settings → Fine-grained tokens**
+([seção 8.1](#81-disparo-externo-a-cada-30-min-cron-joborg)).
+
 Para remover de vez, apague `.github/workflows/oracle-arm-catcher.yml` da branch padrão.
 Se quiser, revogue também a API key do usuário `github-arm-catcher` no console da OCI.
 
@@ -451,7 +513,9 @@ Se quiser, revogue também a API key do usuário `github-arm-catcher` no console
   Repositórios públicos também têm o agendamento desativado após 60 dias sem atividade.
 - O agendamento pode **atrasar ou ser descartado** em horários de pico. O início de cada hora é o
   pior momento, por isso o cron roda nos minutos 2 e 32 (`2,32`). Agendamentos rodam só na branch
-  padrão.
+  padrão. **Neste repositório o cron nunca disparou**, e o disparo vem do cron-job.org
+  ([seção 8.1](#81-disparo-externo-a-cada-30-min-cron-joborg)). O consumo é o mesmo: ~1.440
+  min/mês, contanto que só uma das duas fontes esteja ativa.
 - Acompanhe o consumo em **Settings (da conta) → Billing → Usage** e configure alertas de 90%/100%.
 
 ---
@@ -471,11 +535,10 @@ Segundo a [página oficial de recursos Always Free](https://docs.oracle.com/en-u
 - **Recuperação por ociosidade:** a Oracle **pode reclamar** instâncias Always Free ociosas. O
   critério é, em 7 dias, CPU (p95), rede **e** memória (A1) todas abaixo de 20%. Uma métrica acima
   de 20% basta para não ser considerada ociosa.
-- **Este repositório está configurado para 4 OCPU / 24 GB**, acima do limite oficial. Veja o aviso
-  no topo: em conta Always Free a Oracle recusa; em PAYG pode haver cobrança.
+- **Este repositório usa 2 OCPU / 12 GB**, exatamente o limite oficial. Não sobra A1 gratuito
+  para outra VM.
 - **Fim do trial / Pay As You Go:** recursos fora do Always Free criados no trial são parados ao
-  fim dele e apagados depois. Uma VM 4 / 24 criada durante o trial, sem upgrade para PAYG, corre
-  esse risco. Em contas PAYG, o que passar do Always Free é **cobrado**. A proteção do script
+  fim dele e apagados depois. Em contas PAYG, o que passar do Always Free é **cobrado**. A proteção do script
   limita A1 a `A1_OCPU_LIMIT` / `A1_MEMORY_LIMIT_GB` e o armazenamento a 200 GB.
 - **Misturar recursos pagos e gratuitos** é possível, mas a Oracle não recomenda.
 - Mantenha backup do boot volume e um budget alert ativo.

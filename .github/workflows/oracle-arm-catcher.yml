@@ -72,14 +72,12 @@ jobs:
           # Parâmetros não sensíveis da VM.
           OCI_REGION: sa-saopaulo-1
           INSTANCE_DISPLAY_NAME: oracle-docker-server
-          INSTANCE_OCPUS: "4"
-          INSTANCE_MEMORY_GB: "24"
+          INSTANCE_OCPUS: "2"
+          INSTANCE_MEMORY_GB: "12"
           INSTANCE_BOOT_VOLUME_GB: "100"
-          # Limite A1 assumido como gratuito (proteção do script). O limite Always Free oficial
-          # é 2 OCPU / 12 GB; 4 / 24 só não é cobrado em contas Pay As You Go que mantiveram o
-          # limite antigo (não confirmado pela Oracle). Verifique Billing → Cost Analysis.
-          A1_OCPU_LIMIT: "4"
-          A1_MEMORY_LIMIT_GB: "24"
+          # Limite A1 usado pela proteção do script = limite Always Free oficial (2 OCPU / 12 GB).
+          A1_OCPU_LIMIT: "2"
+          A1_MEMORY_LIMIT_GB: "12"
           IMAGE_OS: Canonical Ubuntu
           IMAGE_OS_VERSION: "24.04"
           ASSIGN_PUBLIC_IP: "true"
