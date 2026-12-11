@@ -1,7 +1,7 @@
 # Oracle ARM Catcher (GitHub Actions)
 
 Este repositório cria automaticamente uma VM **Oracle Cloud Ampere A1**
-(`VM.Standard.A1.Flex`, **2 OCPUs, 12 GB RAM, boot de 100 GB**, Ubuntu 24.04 ARM64) na região
+(`VM.Standard.A1.Flex`, **4 OCPUs, 24 GB RAM, boot de 200 GB**, Ubuntu 24.04 ARM64) na região
 **São Paulo (`sa-saopaulo-1`)**. Um workflow do GitHub Actions faz **uma tentativa a cada 30 minutos**
 até a Oracle ter capacidade. Depois que a VM é confirmada, o workflow **se desliga sozinho**.
 
@@ -9,10 +9,11 @@ até a Oracle ter capacidade. Depois que a VM é confirmada, o workflow **se des
 > `schedule:`**. As tentativas a cada 30 min vêm só do **disparo externo** (cron-job.org chamando
 > a API do GitHub), descrito na [seção 8.1](#81-disparo-externo-a-cada-30-min-cron-joborg).
 
-> A VM fica **dentro do limite Always Free oficial**: 2 OCPUs e 12 GB de RAM (todo o A1 gratuito
-> da tenancy) e boot de 100 GB (metade dos 200 GB gratuitos de armazenamento em bloco).
-> Contas Pay As You Go reportadamente mantêm o antigo 4 OCPU / 24 GB sem cobrança, mas a Oracle
-> não confirma. Para tentar isso, veja `A1_OCPU_LIMIT` na [seção 6](#6-lista-exata-dos-github-secrets).
+> **A VM passa do limite Always Free oficial** (2 OCPUs e 12 GB de RAM). Ela usa 4 OCPUs e 24 GB,
+> o antigo Always Free que contas Pay As You Go reportadamente mantêm sem cobrança, mas a Oracle
+> não confirma: os 2 OCPUs e 12 GB extras **podem ser cobrados**. O boot de 200 GB ocupa todo o
+> armazenamento em bloco gratuito. Para voltar a 2 / 12, veja `A1_OCPU_LIMIT` na
+> [seção 6](#6-lista-exata-dos-github-secrets).
 
 O workflow só cria a VM. Ele não instala aplicações e não abre portas. Docker, PostgreSQL e os
 serviços web ficam para depois, com você no controle (veja a [seção 14](#14-acesso-à-vm-via-ssh)).
@@ -56,8 +57,8 @@ GitHub Actions
 │        3. procura a VM alvo (nome "oracle-docker-server" OU tag managed-by=oracle-arm-catcher)
 │             RUNNING/STOPPED...   → "exists"        (não cria)
 │             PROVISIONING/STARTING → "provisioning" (não cria)
-│        4. proteção Always Free: A1 em uso + 2 OCPU/12 GB ≤ A1_OCPU_LIMIT/A1_MEMORY_LIMIT_GB (2/12),
-│           volumes existentes + 100 GB ≤ 200 GB
+│        4. proteção Always Free: A1 em uso + 4 OCPU/24 GB ≤ A1_OCPU_LIMIT/A1_MEMORY_LIMIT_GB (4/24),
+│           volumes existentes + 200 GB ≤ 200 GB
 │        5. valida subnet (pública) e imagem Ubuntu 24.04 aarch64 compatível com A1.Flex
 │        6. LaunchInstance (1 chamada, sem retry automático, com opc-retry-token)
 │        7. aguarda até 8 min pelo estado RUNNING
@@ -107,8 +108,8 @@ classificação de erros segue a do projeto de referência e a
    Instâncias Always Free só podem ser criadas na home region, e ela não pode ser trocada depois.
    O script confere isso e falha com `config_error` se a região não for a home region.
 2. **Nenhuma outra instância A1** ocupando a cota (o script se recusa a criar se a soma passar de
-   `A1_OCPU_LIMIT` / `A1_MEMORY_LIMIT_GB`, hoje 2 / 12) e **no máximo 100 GB** já usados em
-   boot/block volumes (100 + 100 = 200 GB).
+   `A1_OCPU_LIMIT` / `A1_MEMORY_LIMIT_GB`, hoje 4 / 24) e **nenhum** boot/block volume já
+   existente (o boot de 200 GB usa todo o armazenamento gratuito).
 3. **Uma VCN com subnet pública** ([seção 4](#4-configurar-vcn-e-subnet)).
 4. **Um usuário de API com permissões mínimas** ([seção 3](#3-criar-a-api-key)).
 5. **Um par de chaves SSH** para acessar a VM:
@@ -242,15 +243,15 @@ valores de secrets).
 | `OCI_IMAGE_OCID` | não | Fixa uma imagem. Vazio = Ubuntu 24.04 aarch64 mais recente compatível com A1.Flex (validada pelo script) |
 
 **Não são secrets** (estão no próprio workflow, em `env:`): `OCI_REGION=sa-saopaulo-1`,
-`INSTANCE_DISPLAY_NAME=oracle-docker-server`, `INSTANCE_OCPUS=2`, `INSTANCE_MEMORY_GB=12`,
-`INSTANCE_BOOT_VOLUME_GB=100`, `A1_OCPU_LIMIT=2`, `A1_MEMORY_LIMIT_GB=12`,
+`INSTANCE_DISPLAY_NAME=oracle-docker-server`, `INSTANCE_OCPUS=4`, `INSTANCE_MEMORY_GB=24`,
+`INSTANCE_BOOT_VOLUME_GB=200`, `A1_OCPU_LIMIT=4`, `A1_MEMORY_LIMIT_GB=24`,
 `IMAGE_OS=Canonical Ubuntu`, `IMAGE_OS_VERSION=24.04`, `ASSIGN_PUBLIC_IP=true`,
 `RUNNING_WAIT_SECONDS=480`.
 
 `A1_OCPU_LIMIT` e `A1_MEMORY_LIMIT_GB` definem quanto de A1 você assume como gratuito na sua conta.
-O workflow usa o limite oficial, 2 / 12, que também é o padrão do script. O máximo aceito é 4 / 24,
-o antigo Always Free: só aumente se a sua conta for Pay As You Go e você aceitar o risco de
-cobrança. Nesse caso, aumente também `INSTANCE_OCPUS` / `INSTANCE_MEMORY_GB`. O script rejeita VM maior que esse limite, ou que somada às instâncias A1
+O workflow usa 4 / 24, o máximo aceito (o antigo Always Free), pensando numa conta Pay As You Go
+que aceita o risco de cobrança. O limite oficial atual, 2 / 12, é o padrão do script: para voltar a
+ele, reduza também `INSTANCE_OCPUS` / `INSTANCE_MEMORY_GB`. O script rejeita VM maior que esse limite, ou que somada às instâncias A1
 existentes passe dele, e boot fora de 50–200 GB.
 
 ---
@@ -533,8 +534,9 @@ Segundo a [página oficial de recursos Always Free](https://docs.oracle.com/en-u
 - **Recuperação por ociosidade:** a Oracle **pode reclamar** instâncias Always Free ociosas. O
   critério é, em 7 dias, CPU (p95), rede **e** memória (A1) todas abaixo de 20%. Uma métrica acima
   de 20% basta para não ser considerada ociosa.
-- **Este repositório usa 2 OCPU / 12 GB**, exatamente o limite oficial. Não sobra A1 gratuito
-  para outra VM.
+- **Este repositório usa 4 OCPU / 24 GB e boot de 200 GB**: o dobro do A1 oficial e todo o
+  armazenamento gratuito. Numa conta PAYG, os 2 OCPU / 12 GB acima do limite oficial podem ser
+  cobrados. Não sobra A1 nem armazenamento gratuito para outra VM.
 - **Fim do trial / Pay As You Go:** recursos fora do Always Free criados no trial são parados ao
   fim dele e apagados depois. Em contas PAYG, o que passar do Always Free é **cobrado**. A proteção do script
   limita A1 a `A1_OCPU_LIMIT` / `A1_MEMORY_LIMIT_GB` e o armazenamento a 200 GB.
