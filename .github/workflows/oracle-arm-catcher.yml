@@ -72,7 +72,7 @@ jobs:
           INSTANCE_DISPLAY_NAME: oracle-docker-server
           INSTANCE_OCPUS: "4"
           INSTANCE_MEMORY_GB: "24"
-          INSTANCE_BOOT_VOLUME_GB: "200"
+          INSTANCE_BOOT_VOLUME_GB: "100"
           # Limite A1 usado pela proteção do script: 4 OCPU / 24 GB, o antigo Always Free que contas
           # Pay As You Go reportadamente mantêm. O limite oficial atual é 2 OCPU / 12 GB; acima
           # disso a Oracle pode cobrar (README, seção 13).

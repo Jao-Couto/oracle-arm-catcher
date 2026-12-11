@@ -216,7 +216,7 @@ class TestSettings:
         pairs = re.findall(r'^ {10}([A-Z0-9_]+): "?([^"\n$]+?)"?$', wf.read_text(), re.M)
         env = {k: v for k, v in pairs if not k.startswith(("OCI_", "GH_")) or k == "OCI_REGION"}
         s = ac.load_settings(base_env(**env))
-        assert (s.ocpus, s.memory_gb, s.boot_volume_gb) == (4.0, 24.0, 200)
+        assert (s.ocpus, s.memory_gb, s.boot_volume_gb) == (4.0, 24.0, 100)
         assert (s.a1_ocpu_limit, s.a1_memory_limit_gb) == (4.0, 24.0)
         assert s.region == "sa-saopaulo-1" and s.display_name == "oracle-docker-server"
         text = wf.read_text()
